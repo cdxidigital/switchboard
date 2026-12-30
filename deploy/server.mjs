@@ -42,4 +42,4 @@ createServer(async(req,res)=>{
     res.writeHead(result.status)
     res.end(await result.text())
   }catch{fail(500,'Service unavailable')}
-}).listen(Number(process.env.PORT||10000),'0.0.0.0')
+}).listen(Number(process.env.PORT||10000),process.env.SWITCHBOARD_HOST || '0.0.0.0')

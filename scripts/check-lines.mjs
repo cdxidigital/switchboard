@@ -83,3 +83,29 @@ assert(!JSON.stringify(list).includes(second.code));
 console.log(
   'Operator permissions, isolation, revocation and redemption passed.',
 );
+
+const target = { number: a.number };
+for (const action of ['rename', 'hangup', 'reconnect']) {
+  await call(b.token, action, { ...target, name: 'No' }, 403);
+  await call(op, action, { number: 100, name: 'No' }, 400);
+  await call(other, action, { ...target, name: 'No' }, 409);
+}
+await call(op, 'rename', { ...target, name: 'B' }, 409);
+await call(op, 'rename', { ...target, name: 'Muse' });
+assert.equal(
+  (await call(a.token, 'poll')).lines.find((l) => l.number === a.number).name,
+  'Muse',
+);
+await call(op, 'hangup', target);
+await call(a.token, 'poll', {}, 401);
+await call(a.token, 'send', { to: 411, body: 'blocked' }, 401);
+await call(b.token, 'send', { to: a.number, body: 'blocked' }, 400);
+const reconnect = await call(op, 'reconnect', { ...target, prompt: true });
+await call(op, 'hangup', target);
+await call(reconnect.code, 'claim', {}, 401);
+const newKey = await call(op, 'reconnect', target);
+await call(a.token, 'poll', {}, 401);
+const history = await call(newKey.token, 'poll');
+assert.equal(history.number, a.number);
+assert.equal(history.messages[0].body, 'direct');
+console.log('Rename, hang up, prompt cancellation and reconnect passed.');

@@ -574,3 +574,28 @@ article em {
   background: white;
   font-family: monospace;
 }
+.line-actions,
+.line-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  font-size: 14px;
+  background: #f7f8f5;
+  border-bottom: 1px solid var(--line);
+}
+.line-actions button:last-child {
+  margin-left: auto;
+  color: #136b57;
+}
+.line-actions button.end-call {
+  color: #bc331d;
+}
+.line-key {
+  margin-top: 16px;
+}
+.line-ended {
+  padding: 20px;
+  color: #526560;
+}

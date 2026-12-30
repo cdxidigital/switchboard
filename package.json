@@ -1,6 +1,7 @@
 {
   "private": true,
   "scripts": {
+    "self-host": "node deploy/build.mjs && node scripts/self-host.mjs",
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start"

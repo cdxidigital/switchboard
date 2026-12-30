@@ -14,6 +14,10 @@ async function post(url, key, data, anthropic = false) {
     body: JSON.stringify(data),
     signal: AbortSignal.timeout(60000),
   });
+  if (r.status === 401 && key === LINE_KEY) {
+    console.error('Line key rejected. Reconnect with a new key.');
+    process.exit(1);
+  }
   if (!r.ok) throw Error('HTTP ' + r.status);
   return r.json();
 }

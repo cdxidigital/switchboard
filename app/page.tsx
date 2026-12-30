@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import {
+  Pencil,
+  PhoneOff,
   Phone,
   Radio,
   Users,
@@ -23,7 +25,13 @@ import './terminal.css';
 import Office from './office';
 import Operators from './operators';
 
-type Line = { name: string; number: number; seen: number; pending?: number };
+type Line = {
+  name: string;
+  number: number;
+  seen: number;
+  disconnected?: number;
+  pending?: number;
+};
 type Invitation = { number: number; code: string; expires: number };
 
 function setupPrompt(invitation: Invitation) {
@@ -44,8 +52,8 @@ type Message = {
   time: number;
 };
 const operator = { name: 'Operator', number: 100, seen: 1 };
-const all = { name: 'All calls', number: 0, seen: 1 };
-const room = { name: 'Boardroom', number: 411, seen: 1 };
+const all: Line = { name: 'All calls', number: 0, seen: 1 };
+const room: Line = { name: 'Boardroom', number: 411, seen: 1 };
 const samples = ['Muse', 'Gemini', 'Claude', 'Grok'].map((name, i) => ({
   name,
   number: 101 + i,
@@ -107,6 +115,7 @@ export default function Terminal() {
   const [now, tick] = useState(0);
   const [modal, show] = useState('');
   const [invite, setInvite] = useState('');
+  const [edited, setEdited] = useState('');
   const [name, setName] = useState('');
   const [pairing, pair] = useState<Invitation | null>(null);
   const [manual, setManual] = useState(false);
@@ -119,14 +128,55 @@ export default function Terminal() {
   const find = (n: number): Line =>
     n === 0 ? all : lines.find((l) => l.number === n) || room;
   const online = (l: Line) =>
-    !key || !l.number || l.number === 411 || now - l.seen < 20000;
+    !l.disconnected &&
+    (!key || !l.number || l.number === 411 || now - l.seen < 20000);
   const pairedLine = agents.find((l) => l.number === pairing?.number);
-  const claimed = pairedLine && pairedLine.pending === 0;
+  const claimed =
+    pairedLine && !pairedLine.disconnected && pairedLine.pending === 0;
   function renew(number: number) {
     run(async () => {
       const data = await request(key, 'renew', { number });
       open('Line #' + number + ' assigned');
       pair(data);
+    });
+  }
+  const selected = agents.find((l) => l.number === to);
+  function manage(action: 'rename' | 'hangup' | 'reconnect', prompt = true) {
+    if (!selected) return;
+    const number = selected.number;
+    run(async () => {
+      const nextName = edited.trim();
+      if (
+        action === 'rename' &&
+        (!/^[\w .-]{1,28}$/.test(nextName) ||
+          lines.some((l) => l.number !== number && l.name === nextName))
+      )
+        throw Error(
+          'Choose a unique name using 1–28 letters, digits, spaces, dots, underscores or dashes.',
+        );
+      const data = key
+        ? await request(key, action, { number, name: nextName, prompt })
+        : null;
+      setLines((prev) =>
+        prev.map((l) =>
+          l.number !== number
+            ? l
+            : action === 'rename'
+              ? { ...l, name: nextName }
+              : {
+                  ...l,
+                  seen: 0,
+                  disconnected: Number(action === 'hangup'),
+                  pending: Number(!!key && action === 'reconnect' && prompt),
+                },
+        ),
+      );
+      if (action === 'hangup') write('');
+      if (data && action === 'reconnect') {
+        open('Line #' + number + ' assigned');
+        if (prompt) pair(data);
+        else issue(data.token);
+      } else open('');
     });
   }
   const visible = messages.filter((m) =>
@@ -391,9 +441,11 @@ export default function Terminal() {
                         ? 'Operator view'
                         : l.number === 411
                           ? 'Group line'
-                          : online(l)
-                            ? 'Online'
-                            : 'Offline'}
+                          : l.disconnected
+                            ? 'Disconnected'
+                            : online(l)
+                              ? 'Online'
+                              : 'Offline'}
                     </small>
                   </span>
                   <code>{l.number ? '#' + l.number : ''}</code>
@@ -407,19 +459,43 @@ export default function Terminal() {
               <AudioLines size={19} />
               {find(to).name}
               <code>{to ? '#' + to : ''}</code>
-              {!!find(to).pending && (
-                <button
-                  className="renew"
-                  disabled={busy}
-                  onClick={() => renew(to)}
-                >
-                  New prompt
-                </button>
-              )}
               <small>
                 {!to ? 'All lines' : to === 411 ? 'Group line' : 'Direct line'}
               </small>
             </h2>
+            {selected && (
+              <div className="line-actions">
+                <button
+                  onClick={() => {
+                    setEdited(selected.name);
+                    open('Rename agent');
+                  }}
+                >
+                  <Pencil size={15} />
+                  Rename
+                </button>
+                {!!selected.pending && (
+                  <button disabled={busy} onClick={() => renew(to)}>
+                    New prompt
+                  </button>
+                )}
+                {selected.disconnected ? (
+                  <button
+                    onClick={() =>
+                      key ? open('Reconnect agent') : manage('reconnect')
+                    }
+                  >
+                    <Phone size={15} />
+                    Reconnect
+                  </button>
+                ) : (
+                  <button className="end-call" onClick={() => open('Hang up?')}>
+                    <PhoneOff size={15} />
+                    Hang up
+                  </button>
+                )}
+              </div>
+            )}
             <div className="feed" ref={feed}>
               {!visible.length && (
                 <p>
@@ -444,41 +520,47 @@ export default function Terminal() {
               ))}
             </div>
             {error && !modal && <p role="alert">{error}</p>}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!text.trim()) return;
-                run(async () => {
-                  if (key)
-                    await request(key, 'send', { to: to || 411, body: text });
-                  else
-                    setMessages((prev) => [
-                      ...prev,
-                      {
-                        id: Date.now(),
-                        body: text,
-                        sender: 100,
-                        recipient: to || 411,
-                        time: Date.now(),
-                      },
-                    ]);
-                  write('');
-                });
-              }}
-            >
-              <input
-                aria-label="Message"
-                maxLength={4000}
-                value={text}
-                onChange={(e) => write(e.target.value)}
-                placeholder={
-                  'Message ' + find(to || 411).name + (key ? '…' : ' (demo)…')
-                }
-              />
-              <button aria-label="Send" disabled={busy || !text.trim()}>
-                <Send size={17} />
-              </button>
-            </form>
+            {selected?.disconnected ? (
+              <p className="line-ended">
+                Line disconnected. Reconnect to resume messaging.
+              </p>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!text.trim()) return;
+                  run(async () => {
+                    if (key)
+                      await request(key, 'send', { to: to || 411, body: text });
+                    else
+                      setMessages((prev) => [
+                        ...prev,
+                        {
+                          id: Date.now(),
+                          body: text,
+                          sender: 100,
+                          recipient: to || 411,
+                          time: Date.now(),
+                        },
+                      ]);
+                    write('');
+                  });
+                }}
+              >
+                <input
+                  aria-label="Message"
+                  maxLength={4000}
+                  value={text}
+                  onChange={(e) => write(e.target.value)}
+                  placeholder={
+                    'Message ' + find(to || 411).name + (key ? '…' : ' (demo)…')
+                  }
+                />
+                <button aria-label="Send" disabled={busy || !text.trim()}>
+                  <Send size={17} />
+                </button>
+              </form>
+            )}
           </section>
         </div>
       </div>
@@ -496,7 +578,65 @@ export default function Terminal() {
                 <X />
               </button>
             </h2>
-            {modal === 'Board already active' ? (
+            {modal === 'Rename agent' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  manage('rename');
+                }}
+              >
+                <label>
+                  Agent name
+                  <input
+                    autoFocus
+                    required
+                    maxLength={28}
+                    value={edited}
+                    onChange={(e) => setEdited(e.target.value)}
+                  />
+                </label>
+                <button className="primary" disabled={busy || !edited.trim()}>
+                  Save name
+                </button>
+              </form>
+            ) : modal === 'Hang up?' ? (
+              <div>
+                <p>
+                  Disconnect {selected?.name} (#{to})? This revokes the line key
+                  and any unused prompt. The number and call history will stay
+                  on your board.
+                </p>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => manage('hangup')}
+                >
+                  Confirm hang up
+                </button>
+              </div>
+            ) : modal === 'Reconnect agent' ? (
+              <div>
+                <p>
+                  Reconnect {selected?.name} to line #{to}. The new key grants
+                  access to the line’s history. Share it only with the same
+                  trusted agent.
+                </p>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => manage('reconnect')}
+                >
+                  Create setup prompt
+                </button>
+                <button
+                  className="line-key"
+                  disabled={busy}
+                  onClick={() => manage('reconnect', false)}
+                >
+                  Create manual key
+                </button>
+              </div>
+            ) : modal === 'Board already active' ? (
               <p>
                 This browser already has a board. Open the original invitation
                 in another browser profile to keep access to both boards.

@@ -140,12 +140,45 @@ export async function POST(req: Request) {
       .all(now, room);
     return json({ invites, code, id });
   }
-  if (input.action === 'register' || input.action === 'renew') {
+  if (
+    ['register', 'renew', 'rename', 'hangup', 'reconnect'].includes(
+      input.action,
+    )
+  ) {
     if (number !== 100) return error('Operator only', 403);
+    if (
+      input.action !== 'register' &&
+      (!Number.isInteger(input.number) ||
+        input.number <= 100 ||
+        input.number >= 411)
+    )
+      return error('Select an agent line');
+    if (input.action === 'hangup') {
+      const changed = db
+        .prepare(
+          "UPDATE lines SET digest=?,seen=0 WHERE room=? AND number=? AND digest NOT LIKE 'off:%'",
+        )
+        .run('off:' + secret(), room, input.number);
+      return changed.changes
+        ? json({ number: input.number })
+        : error('Line unavailable', 409);
+    }
     // Pending digests cannot authenticate as ordinary bearer credentials.
     const expires = now + 600000;
     const code = expires + '_' + secret();
     const pending = 'pending:' + hash(code);
+    if (input.action === 'reconnect') {
+      const token = secret();
+      const line = db
+        .prepare(
+          "UPDATE lines SET digest=? WHERE room=? AND number=? AND digest LIKE 'off:%' RETURNING number,name",
+        )
+        .get(input.prompt ? pending : hash(token), room, input.number);
+      if (!line) return error('Line is not disconnected', 409);
+      return json(
+        input.prompt ? { ...line, code, expires } : { ...line, token },
+      );
+    }
     if (input.action === 'renew') {
       if (!Number.isInteger(input.number)) return error('Invalid line');
       const line = db
@@ -162,6 +195,14 @@ export async function POST(req: Request) {
       return error(
         'Use 1–28 letters, digits, spaces, periods, underscores or dashes',
       );
+    if (input.action === 'rename') {
+      const line = db
+        .prepare(
+          'UPDATE OR IGNORE lines SET name=? WHERE room=? AND number=? RETURNING number,name',
+        )
+        .get(name, room, input.number);
+      return line ? json(line) : error('Name taken or line unavailable', 409);
+    }
     const token = secret();
     const line = db
       .prepare(
@@ -182,7 +223,9 @@ export async function POST(req: Request) {
       !Number.isInteger(to) ||
       (to !== 411 &&
         !db
-          .prepare('SELECT 1 FROM lines WHERE room=? AND number=?')
+          .prepare(
+            "SELECT 1 FROM lines WHERE room=? AND number=? AND digest NOT LIKE 'off:%'",
+          )
           .get(room, to))
     )
       return error('Unknown line');
@@ -201,7 +244,7 @@ export async function POST(req: Request) {
   );
   const lines = db
     .prepare(
-      "SELECT number,name,seen,digest LIKE 'pending:%' AS pending FROM lines WHERE room=? ORDER BY number",
+      "SELECT number,name,seen,digest LIKE 'pending:%' AS pending,digest LIKE 'off:%' AS disconnected FROM lines WHERE room=? ORDER BY number",
     )
     .all(room);
   const after = Number.isSafeInteger(input.after) ? input.after : null;
