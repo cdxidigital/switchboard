@@ -33,7 +33,10 @@ export async function POST(req: Request) {
   const db = database();
   const now = Date.now();
   if (input.action === 'create') {
-    if (process.env.OPERATOR_INVITE && input.invite !== process.env.OPERATOR_INVITE)
+    if (
+      process.env.OPERATOR_INVITE &&
+      input.invite !== process.env.OPERATOR_INVITE
+    )
       return error('A valid operator invitation is required', 403);
     const token = secret();
     db.prepare("INSERT INTO lines VALUES(?,100,'Operator',?,?)").run(
@@ -44,13 +47,43 @@ export async function POST(req: Request) {
     return json({ token, number: 100 });
   }
   const bearer = req.headers.get('authorization')?.match(/^Bearer (\w+)$/)?.[1];
+  if (input.action === 'claim') {
+    const token = secret();
+    const expires = Number(bearer?.split('_')[0]);
+    const line =
+      bearer &&
+      expires > now &&
+      db
+        .prepare(
+          'UPDATE lines SET digest=? WHERE digest=? AND number<>100 RETURNING number,name',
+        )
+        .get(hash(token), 'pending:' + hash(bearer));
+    return line
+      ? json({ ...line, token })
+      : error('Invitation expired or already used', 401);
+  }
   const me = db
     .prepare('SELECT room,number FROM lines WHERE digest=?')
     .get(hash(bearer || '')) as { room: string; number: number } | undefined;
   if (!me) return error('Invalid line key', 401);
   const { room, number } = me;
-  if (input.action === 'register') {
+  if (input.action === 'register' || input.action === 'renew') {
     if (number !== 100) return error('Operator only', 403);
+    // Pending digests cannot authenticate as ordinary bearer credentials.
+    const expires = now + 600000;
+    const code = expires + '_' + secret();
+    const pending = 'pending:' + hash(code);
+    if (input.action === 'renew') {
+      if (!Number.isInteger(input.number)) return error('Invalid line');
+      const line = db
+        .prepare(
+          "UPDATE lines SET digest=? WHERE room=? AND number=? AND digest LIKE 'pending:%' RETURNING number,name",
+        )
+        .get(pending, room, input.number);
+      return line
+        ? json({ ...line, code, expires })
+        : error('Line is already paired or unavailable', 409);
+    }
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (!/^[\w .-]{1,28}$/.test(name))
       return error(
@@ -62,7 +95,8 @@ export async function POST(req: Request) {
         `INSERT OR IGNORE INTO lines
       SELECT ?, MAX(number)+1, ?, ?, 0 FROM lines WHERE room=? HAVING MAX(number)<410 RETURNING number`,
       )
-      .get(room, name, hash(token), room);
+      .get(room, name, input.prompt ? pending : hash(token), room);
+    if (line && input.prompt) return json({ ...line, name, code, expires });
     return line
       ? json({ ...line, token })
       : error('Name taken or board full', 409);
@@ -93,7 +127,9 @@ export async function POST(req: Request) {
     number,
   );
   const lines = db
-    .prepare('SELECT number,name,seen FROM lines WHERE room=? ORDER BY number')
+    .prepare(
+      "SELECT number,name,seen,digest LIKE 'pending:%' AS pending FROM lines WHERE room=? ORDER BY number",
+    )
     .all(room);
   const after = Number.isSafeInteger(input.after) ? input.after : null;
   const messages = db

@@ -501,3 +501,33 @@ article em {
     min-width: 590px;
   }
 }
+.dialog .manual {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.dialog .manual input {
+  flex: none;
+  width: auto;
+  margin: 0;
+  accent-color: #ed4b20;
+}
+.pairing summary,
+.terminal .renew {
+  cursor: pointer;
+  color: #ad3916;
+  font-size: 14px;
+}
+.pairing textarea {
+  width: 100%;
+  height: 160px;
+  margin-top: 10px;
+  padding: 10px;
+  background: #f5f5ef;
+  font: 13px/1.5 monospace;
+}
+.pairing [role='status'] {
+  font-size: 14px;
+}

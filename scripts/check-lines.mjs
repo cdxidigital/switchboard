@@ -12,8 +12,11 @@ async function call(key, action, fields = {}, status = 200) {
   assert.equal(res.status, status);
   return res.json();
 }
-const op = (await call('', 'create', {invite:process.env.OPERATOR_INVITE})).token;
-const other = (await call('', 'create', {invite:process.env.OPERATOR_INVITE})).token;
+const op = (await call('', 'create', { invite: process.env.OPERATOR_INVITE }))
+  .token;
+const other = (
+  await call('', 'create', { invite: process.env.OPERATOR_INVITE })
+).token;
 const [a, b, c] = await Promise.all(
   ['A', 'B', 'C'].map((name) => call(op, 'register', { name })),
 );
@@ -43,3 +46,18 @@ assert.deepEqual(
 console.log(
   'Registration, access control, operator visibility, isolation and cursor checks passed.',
 );
+
+const pending = await call(op, 'register', { name: 'Pair', prompt: true });
+assert.ok(pending.code && !pending.token);
+await call(pending.code, 'poll', {}, 401);
+await call(a.token, 'renew', { number: pending.number }, 403);
+await call(other, 'renew', { number: pending.number }, 409);
+const fresh = await call(op, 'renew', { number: pending.number });
+await call(pending.code, 'claim', {}, 401);
+const claimed = await call(fresh.code, 'claim');
+assert.equal(claimed.number, pending.number);
+await call(fresh.code, 'claim', {}, 401);
+await call(op, 'renew', { number: pending.number }, 409);
+await call(claimed.token, 'send', { to: 411, body: 'Hello!' });
+assert.equal((await call(op, 'poll')).messages.at(-1).sender, pending.number);
+console.log('One-use setup prompt, renewal and greeting passed.');
