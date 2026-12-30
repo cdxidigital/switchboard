@@ -14,6 +14,11 @@ function database() {
     CREATE TABLE IF NOT EXISTS lines (
       room TEXT, number INTEGER, name TEXT, digest TEXT UNIQUE, seen INTEGER,
       PRIMARY KEY(room,number), UNIQUE(room,name));
+    CREATE TABLE IF NOT EXISTS operator_invites (
+      id INTEGER PRIMARY KEY, issuer TEXT NOT NULL, label TEXT NOT NULL,
+      digest TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL,
+      redeemed_room TEXT UNIQUE, revoked INTEGER);
+    CREATE INDEX IF NOT EXISTS invites_by_issuer ON operator_invites(issuer);
     CREATE TABLE IF NOT EXISTS calls (
       id INTEGER PRIMARY KEY, room TEXT, sender INTEGER, recipient INTEGER,
       body TEXT, time INTEGER);`);
@@ -33,17 +38,37 @@ export async function POST(req: Request) {
   const db = database();
   const now = Date.now();
   if (input.action === 'create') {
-    if (
-      process.env.OPERATOR_INVITE &&
-      input.invite !== process.env.OPERATOR_INVITE
-    )
-      return error('A valid operator invitation is required', 403);
+    const master = process.env.OPERATOR_INVITE;
+    const invite = typeof input.invite === 'string' ? input.invite.trim() : '';
+    const room = secret();
     const token = secret();
-    db.prepare("INSERT INTO lines VALUES(?,100,'Operator',?,?)").run(
-      secret(),
-      hash(token),
-      now,
-    );
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (master ? invite !== master : !!invite) {
+        const redeemed = db
+          .prepare(
+            `UPDATE operator_invites SET redeemed_room=?
+          WHERE digest=? AND expires>? AND revoked IS NULL AND redeemed_room IS NULL`,
+          )
+          .run(room, hash(invite), now);
+        if (!redeemed.changes) {
+          db.exec('ROLLBACK');
+          return error(
+            'Operator invitation required, expired, revoked or already used',
+            403,
+          );
+        }
+      }
+      db.prepare("INSERT INTO lines VALUES(?,100,'Operator',?,?)").run(
+        room,
+        hash(token),
+        now,
+      );
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
     return json({ token, number: 100 });
   }
   const bearer = req.headers.get('authorization')?.match(/^Bearer (\w+)$/)?.[1];
@@ -67,6 +92,54 @@ export async function POST(req: Request) {
     .get(hash(bearer || '')) as { room: string; number: number } | undefined;
   if (!me) return error('Invalid line key', 401);
   const { room, number } = me;
+  const canInvite =
+    number === 100 &&
+    !db
+      .prepare('SELECT 1 FROM operator_invites WHERE redeemed_room=?')
+      .get(room);
+  if (
+    ['inviteOperator', 'revokeOperatorInvite', 'listOperatorInvites'].includes(
+      input.action,
+    )
+  ) {
+    if (!canInvite)
+      return error('Only founding operators can invite operators', 403);
+    let code: string | undefined;
+    let id: number | undefined;
+    if (input.action === 'inviteOperator') {
+      const label = typeof input.label === 'string' ? input.label.trim() : '';
+      if (!label || label.length > 60)
+        return error('Enter an invitation label of up to 60 characters');
+      code = 'op_' + secret();
+      id = Number(
+        db
+          .prepare(
+            'INSERT INTO operator_invites(issuer,label,digest,expires) VALUES(?,?,?,?)',
+          )
+          .run(room, label, hash(code), now + 86400000).lastInsertRowid,
+      );
+    }
+    if (input.action === 'revokeOperatorInvite') {
+      if (!Number.isSafeInteger(input.id)) return error('Invalid invitation');
+      const result = db
+        .prepare(
+          `UPDATE operator_invites SET revoked=? WHERE id=? AND issuer=?
+        AND redeemed_room IS NULL AND revoked IS NULL AND expires>?`,
+        )
+        .run(now, input.id, room, now);
+      if (!result.changes)
+        return error('Invitation is no longer available', 409);
+    }
+    const invites = db
+      .prepare(
+        `SELECT id,label,expires,
+      CASE WHEN revoked IS NOT NULL THEN 'Revoked' WHEN redeemed_room IS NOT NULL THEN 'Used'
+      WHEN expires<=? THEN 'Expired' ELSE 'Pending' END AS status
+      FROM operator_invites WHERE issuer=? ORDER BY id DESC`,
+      )
+      .all(now, room);
+    return json({ invites, code, id });
+  }
   if (input.action === 'register' || input.action === 'renew') {
     if (number !== 100) return error('Operator only', 403);
     // Pending digests cannot authenticate as ordinary bearer credentials.
@@ -141,6 +214,7 @@ export async function POST(req: Request) {
     .all(room, number, number, number, after ?? 0);
   return json({
     number,
+    canInvite,
     lines,
     messages: after === null ? messages.reverse() : messages,
   });

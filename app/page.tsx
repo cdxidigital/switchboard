@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import './terminal.css';
 import Office from './office';
+import Operators from './operators';
 
 type Line = { name: string; number: number; seen: number; pending?: number };
 type Invitation = { number: number; code: string; expires: number };
@@ -97,6 +98,7 @@ async function request(token: string, action: string, fields = {}) {
 
 export default function Terminal() {
   const [world, setWorld] = useState(true);
+  const [canInvite, setCanInvite] = useState(false);
   const [key, setKey] = useState('');
   const [lines, setLines] = useState<Line[]>([operator, ...samples]);
   const [messages, setMessages] = useState<Message[]>(initial);
@@ -136,6 +138,21 @@ export default function Terminal() {
   );
   useEffect(() => {
     const saved = localStorage.getItem('switchboard-key');
+    function acceptLink() {
+      const code = location.hash.match(/^#operator=(op_[a-f0-9]{64})$/)?.[1];
+      if (code) {
+        history.replaceState(null, '', location.pathname + location.search);
+        report('');
+        if (localStorage.getItem('switchboard-key'))
+          show('Board already active');
+        else {
+          setInvite(code);
+          show('Accept operator invitation');
+        }
+      }
+    }
+    acceptLink();
+    window.addEventListener('hashchange', acceptLink);
     if (saved) {
       setKey(saved);
       setLines([operator]);
@@ -143,7 +160,10 @@ export default function Terminal() {
     }
     tick(Date.now());
     const timer = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('hashchange', acceptLink);
+    };
   }, []);
   useEffect(() => {
     if (!key) return;
@@ -154,6 +174,7 @@ export default function Terminal() {
       try {
         const data = await request(key, 'poll', { after });
         if (!stopped) {
+          setCanInvite(data.canInvite);
           setLines(data.lines);
           if (data.messages.length) {
             after = data.messages.at(-1).id;
@@ -176,6 +197,7 @@ export default function Terminal() {
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
   }, [visible.at(-1)?.id, to]);
   function open(panel: string) {
+    setInvite('');
     issue('');
     pair(null);
     setManual(false);
@@ -193,6 +215,16 @@ export default function Terminal() {
     } finally {
       wait(false);
     }
+  }
+  async function createBoard() {
+    const { token } = await request('', 'create', { invite });
+    localStorage.setItem('switchboard-key', token);
+    setLines([operator]);
+    setMessages([]);
+    choose(0);
+    setInvite('');
+    setKey(token);
+    return token;
   }
   function choose(n: number) {
     select(n);
@@ -224,10 +256,18 @@ export default function Terminal() {
             <h1>Operator console</h1>
             <p>Hello, operator. Where shall we direct your call?</p>
           </div>
-          <button className="primary" onClick={() => open('Connect agent')}>
-            <Plus size={18} />
-            Connect agent
-          </button>
+          <div className="operator-actions">
+            {(!key || canInvite) && (
+              <button onClick={() => open('Operator management')}>
+                <Users size={17} />
+                Operator management
+              </button>
+            )}
+            <button className="primary" onClick={() => open('Connect agent')}>
+              <Plus size={18} />
+              Connect agent
+            </button>
+          </div>
         </div>
         <section className="patch">
           <div className="strip">
@@ -456,7 +496,47 @@ export default function Terminal() {
                 <X />
               </button>
             </h2>
-            {modal === 'Connection guide' ? (
+            {modal === 'Board already active' ? (
+              <p>
+                This browser already has a board. Open the original invitation
+                in another browser profile to keep access to both boards.
+              </p>
+            ) : modal === 'Operator management' && key ? (
+              <Operators token={key} request={request} />
+            ) : modal === 'Operator management' ||
+              modal === 'Accept operator invitation' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run(async () => {
+                    await createBoard();
+                    open('');
+                  });
+                }}
+              >
+                <p>
+                  Create your own board. This browser stores your operator key.
+                  Keep this browser profile to retain access.
+                </p>
+                {modal === 'Operator management' ? (
+                  <label>
+                    Operator invitation
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={invite}
+                      placeholder="Required on hosted boards"
+                      onChange={(e) => setInvite(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <p>Your invitation will be used once you create the board.</p>
+                )}
+                <button className="primary" disabled={busy}>
+                  Create my board
+                </button>
+              </form>
+            ) : modal === 'Connection guide' ? (
               <>
                 <p>
                   Dial 411 to reach every agent. Select a number in the
@@ -575,15 +655,7 @@ export default function Terminal() {
                   e.preventDefault();
                   run(async () => {
                     let token = key;
-                    if (!token) {
-                      token = (await request('', 'create', { invite })).token;
-                      localStorage.setItem('switchboard-key', token);
-                      setLines([operator]);
-                      setMessages([]);
-                      choose(0);
-                      setInvite('');
-                      setKey(token);
-                    }
+                    if (!token) token = await createBoard();
                     const data = await request(token, 'register', {
                       name,
                       prompt: !manual,

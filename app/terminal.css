@@ -531,3 +531,46 @@ article em {
 .pairing [role='status'] {
   font-size: 14px;
 }
+.operator-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.operators h3 {
+  margin: 24px 0 10px;
+  font-weight: 650;
+}
+.invitation {
+  border-top: 1px solid #ddd;
+  padding: 14px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.invitation > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.invitation small {
+  display: block;
+  color: #586562;
+  margin-top: 4px;
+}
+.invitation > button {
+  color: #ae3517;
+}
+.invitation section {
+  width: 100%;
+  background: #edf6f1;
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.invitation section input {
+  background: white;
+  font-family: monospace;
+}

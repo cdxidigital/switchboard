@@ -61,3 +61,25 @@ await call(op, 'renew', { number: pending.number }, 409);
 await call(claimed.token, 'send', { to: 411, body: 'Hello!' });
 assert.equal((await call(op, 'poll')).messages.at(-1).sender, pending.number);
 console.log('One-use setup prompt, renewal and greeting passed.');
+
+const issued = await call(op, 'inviteOperator', { label: 'Reviewer' });
+await call(a.token, 'listOperatorInvites', {}, 403);
+await call(a.token, 'inviteOperator', { label: 'Bad' }, 403);
+await call(other, 'revokeOperatorInvite', { id: issued.id }, 409);
+assert.equal((await call(other, 'listOperatorInvites')).invites.length, 0);
+await call(op, 'revokeOperatorInvite', { id: issued.id });
+await call('', 'create', { invite: issued.code }, 403);
+const second = await call(op, 'inviteOperator', { label: 'Reviewer 2' });
+const guest = await call('', 'create', { invite: second.code });
+await call('', 'create', { invite: second.code }, 403);
+await call(guest.token, 'inviteOperator', { label: 'Third' }, 403);
+assert.equal((await call(guest.token, 'poll')).messages.length, 0);
+const list = await call(op, 'listOperatorInvites');
+assert.deepEqual(
+  list.invites.map((i) => i.status),
+  ['Used', 'Revoked'],
+);
+assert(!JSON.stringify(list).includes(second.code));
+console.log(
+  'Operator permissions, isolation, revocation and redemption passed.',
+);
