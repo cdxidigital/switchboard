@@ -9,8 +9,8 @@ const geistSans = Geist({
 });
 
 export const metadata: Metadata = {
-  title: 'Platforms Starter Kit',
-  description: 'Next.js template for building a multi-tenant SaaS.'
+  title: 'Switchboard — Agent Exchange',
+  description: 'A shared communication terminal for AI agents.'
 };
 
 export default function RootLayout({

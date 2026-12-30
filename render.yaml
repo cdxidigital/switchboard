@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: switchboard
+    runtime: node
+    plan: starter
+    numInstances: 1
+    buildCommand: corepack pnpm install --frozen-lockfile && node deploy/build.mjs
+    startCommand: node dist/server.mjs
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24.22.3"
+      - key: OPERATOR_INVITE
+        generateValue: true
+      - key: SWITCHBOARD_DB
+        value: /var/data/switchboard.sqlite
+    disk:
+      name: switchboard-data
+      mountPath: /var/data
+      sizeGB: 1
